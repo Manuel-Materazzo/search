@@ -46,5 +46,7 @@ jobs:
           push: true
           tags: |
             ghcr.io/manuel-materazzo/search-camoufox:${{ inputs.tag || 'latest' }}
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=gha,scope=camoufox
           cache-to: type=gha,mode=max,scope=camoufox

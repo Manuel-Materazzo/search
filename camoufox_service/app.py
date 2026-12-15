@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import html as html_lib
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -210,6 +212,38 @@ class BrowserManager:
             return None
         return session
 
+    async def _resolve_google_goto_urls(self, ctx: Any, page_html: str) -> str:
+        """Resolve Google ``/goto?url=...`` redirect links using the browser context's cookies."""
+        matches = list(dict.fromkeys(re.findall(r'href="(/goto\?url=[^"]+)"', page_html)))
+        if not matches:
+            return page_html
+
+        sem = asyncio.Semaphore(8)
+
+        async def _resolve_one(raw_href: str) -> tuple[str, str | None]:
+            unescaped = html_lib.unescape(raw_href)
+            target = f"https://www.google.com{unescaped}"
+            async with sem:
+                try:
+                    resp = await ctx.request.get(target, max_redirects=0, timeout=3000)
+                    loc = resp.headers.get("location")
+                    if loc and loc.startswith(("http://", "https://")):
+                        return raw_href, loc
+                except Exception:  # pylint: disable=broad-except
+                    pass
+            return raw_href, None
+
+        resolved_pairs = await asyncio.gather(*(_resolve_one(m) for m in matches[:20]))
+        updated = page_html
+        resolved_count = 0
+        for raw_href, loc in resolved_pairs:
+            if loc:
+                updated = updated.replace(f'href="{raw_href}"', f'href="{html_lib.escape(loc, quote=True)}"')
+                resolved_count += 1
+        if resolved_count:
+            logger.debug("Resolved %d/%d Google /goto?url= links", resolved_count, len(matches))
+        return updated
+
     async def fetch(self, req: FetchRequest) -> FetchResponse:
         if not self.ready:
             raise HTTPException(status_code=503, detail="Camoufox browser not ready")
@@ -264,6 +298,9 @@ class BrowserManager:
                     session_id=session_id,
                     provider=provider_key,
                 )
+
+            if provider_key == "google" and "/goto?url=" in html:
+                html = await self._resolve_google_goto_urls(ctx, html)
 
             await self._save_cookies(provider_key)
             await page.close()

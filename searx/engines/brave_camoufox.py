@@ -130,9 +130,13 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
             title = ""
             for link in candidate_links:
                 href = link.attrib.get("href", "").strip()
+                if href.startswith("/go/"):
+                    href = f"https://search.brave.com{href}"
                 if not href.startswith(("http://", "https://")):
                     continue
-                if "search.brave.com/" in href or href in seen_urls:
+                if "search.brave.com/" in href and not href.startswith("https://search.brave.com/go/"):
+                    continue
+                if href in seen_urls:
                     continue
                 title_nodes = eval_xpath_list(link, './/*[contains(@class, "title")] | .//h3')
                 cand_title = extract_text(title_nodes[0] if title_nodes else link).strip()
@@ -168,7 +172,7 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
                 }
             )
 
-    results = svelte_results if len(svelte_results) >= len(dom_results) else dom_results
+    results = list(svelte_results if len(svelte_results) >= len(dom_results) else dom_results)
     main_count = len(results)
 
     # Related queries

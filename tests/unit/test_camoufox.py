@@ -270,8 +270,7 @@ class TestCamoufoxClientAndEngines(unittest.TestCase):
         with self.assertRaises(SearxEngineResponseException):
             google_camoufox.response(_MockResponse({"status": "error", "error": "timeout"}))
 
-    @mock.patch("searx.engines.google_camoufox._resolve_goto_urls")
-    def test_google_camoufox_goto_url_handling(self, mock_resolve):
+    def test_google_camoufox_goto_url_handling(self):
         html = """
         <html><body>
           <div id="rso">
@@ -286,7 +285,22 @@ class TestCamoufoxClientAndEngines(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["url"], "https://www.google.com/goto?url=CAESVwHEIkXXKOXXJHIZVbw")
         self.assertEqual(results[0]["title"], "Speedtest by Ookla")
-        mock_resolve.assert_called_once()
+        self.assertEqual(results[0]["content"], "Test your internet speed.")
+
+    def test_brave_camoufox_go_v1_links(self):
+        html = """
+        <html><body>
+          <div class="snippet" data-pos="1" data-type="web">
+            <a href="/go/v1#ARmpePYSgDDcayG2vAHf0"><div class="title">Brave Redirect Result</div></a>
+            <div class="content">A snippet using Brave /go/v1 token.</div>
+          </div>
+        </body></html>
+        """
+        results = brave_camoufox.response(_MockResponse({"status": "ok", "html": html}))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["url"], "https://search.brave.com/go/v1#ARmpePYSgDDcayG2vAHf0")
+        self.assertEqual(results[0]["title"], "Brave Redirect Result")
+        self.assertEqual(results[0]["content"], "A snippet using Brave /go/v1 token.")
 
     def test_brave_camoufox_skips_internal_and_empty_links(self):
         html = """

@@ -1,0 +1,75 @@
+{%- if camoufox_captchas -%}
+<div id="camoufox-captcha-banner" class="dialog-warning" role="alert" style="margin: 0.75rem 0; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #d97706; background: rgba(217, 119, 6, 0.12);">
+  <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem;">
+    <div>
+      <strong>{{ _('Visual verification required') }}</strong>:
+      {%- for ch in camoufox_captchas -%}
+        <span>{{ ch.engine_name|e }}</span>{% if not loop.last %}, {% endif %}
+      {%- endfor -%}
+    </div>
+    <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+      {%- for ch in camoufox_captchas -%}
+      <a href="{{ url_for('captcha_solve_page', session_id=ch.session_id) }}"
+         class="camoufox-solve-btn"
+         data-session-id="{{ ch.session_id|e }}"
+         data-engine-name="{{ ch.engine_name|e }}"
+         style="display: inline-block; padding: 0.35rem 0.75rem; border-radius: 6px; background: #d97706; color: #fff; text-decoration: none; font-weight: 600;">
+        {{ _('Solve CAPTCHA') }} ({{ ch.engine_name|e }})
+      </a>
+      {%- endfor -%}
+    </div>
+  </div>
+</div>
+
+<div id="camoufox-captcha-modal" hidden style="position: fixed; inset: 0; z-index: 9999; background: rgba(0, 0, 0, 0.72); display: none; align-items: center; justify-content: center; padding: 1rem;">
+  <div style="width: min(1100px, 96vw); height: min(820px, 92vh); background: #111318; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(0,0,0,0.5);">
+    <div style="display: flex; align-items: center; justify-content: space-between; padding: 0.5rem 0.9rem; background: #1b1f27; color: #eceff4; border-bottom: 1px solid #2e3440;">
+      <span id="camoufox-modal-title" style="font-weight: 600;">{{ _('Solve CAPTCHA') }}</span>
+      <button type="button" id="camoufox-modal-close" style="background: transparent; color: #eceff4; border: 1px solid #3b4252; border-radius: 6px; padding: 0.25rem 0.6rem; cursor: pointer;">&times; {{ _('Close') }}</button>
+    </div>
+    <iframe id="camoufox-modal-frame" title="Camoufox CAPTCHA Verification" style="flex: 1; width: 100%; border: 0; background: #111318;"></iframe>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const modal = document.getElementById("camoufox-captcha-modal");
+    const frame = document.getElementById("camoufox-modal-frame");
+    const titleEl = document.getElementById("camoufox-modal-title");
+    const closeBtn = document.getElementById("camoufox-modal-close");
+
+    function openModal(url, engineName) {
+      titleEl.textContent = "Solve CAPTCHA (" + engineName + ")";
+      frame.src = url;
+      modal.hidden = false;
+      modal.style.display = "flex";
+    }
+
+    function closeModal() {
+      modal.hidden = true;
+      modal.style.display = "none";
+      frame.src = "about:blank";
+    }
+
+    document.querySelectorAll(".camoufox-solve-btn").forEach(function (btn) {
+      btn.addEventListener("click", function (evt) {
+        evt.preventDefault();
+        openModal(btn.getAttribute("href"), btn.getAttribute("data-engine-name") || "");
+      });
+    });
+
+    closeBtn.addEventListener("click", closeModal);
+    modal.addEventListener("click", function (evt) {
+      if (evt.target === modal) closeModal();
+    });
+
+    window.addEventListener("message", function (evt) {
+      if (evt.origin !== window.location.origin) return;
+      if (evt.data && evt.data.type === "camoufox-captcha-solved") {
+        closeModal();
+        window.location.reload();
+      }
+    });
+  })();
+</script>
+{%- endif -%}

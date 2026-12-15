@@ -57,6 +57,7 @@ from searx import (
 
 from searx import infopage
 from searx import limiter
+from searx import camoufox as sxng_camoufox
 from searx.botdetection import link_token, ProxyFix
 
 from searx.data import ENGINE_DESCRIPTIONS
@@ -869,9 +870,106 @@ def search():
         ),
         timeout_limit = sxng_request.form.get('timeout_limit', None),
         timings = engine_timings_pairs,
-        max_response_time = max_response_time
+        max_response_time = max_response_time,
+        camoufox_captchas = sxng_camoufox.get_active_captchas(
+            e.name for e in search_query.engineref_list
+        ),
         # fmt: on
     )
+
+
+def _validate_captcha_session_id(session_id: str) -> str:
+    if not session_id or len(session_id) > 64 or not all(c in "0123456789abcdefABCDEF" for c in session_id):
+        flask.abort(400)
+    return session_id
+
+
+@app.route('/captcha/<session_id>', methods=['GET'])
+def captcha_solve_page(session_id: str):
+    """Interactive visual CAPTCHA pass-through view for Camoufox sessions."""
+    _validate_captcha_session_id(session_id)
+    challenge = sxng_camoufox.get_captcha(session_id)
+    if challenge is None:
+        return Response("CAPTCHA session not found or expired.", status=404, mimetype="text/plain")
+    return render_template(
+        "simple/captcha_solve.html",
+        session_id=session_id,
+        engine_name=challenge.engine_name,
+        provider=challenge.provider,
+        return_url=sxng_request.args.get("return_url", ""),
+        url_for=custom_url_for,
+    )
+
+
+@app.route('/captcha/<session_id>/status', methods=['GET'])
+def captcha_status(session_id: str):
+    """Proxy live status for a Camoufox CAPTCHA session and resume engine on completion."""
+    _validate_captcha_session_id(session_id)
+    try:
+        upstream = sxng_camoufox.proxy_sidecar_request("GET", f"/captcha/{session_id}/status")
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("Camoufox status proxy error: %s", exc)
+        return jsonify({"state": "error", "error": str(exc)}), 502
+
+    if upstream.status_code == 404:
+        sxng_camoufox.clear_captcha_and_resume_engine(session_id)
+        return jsonify({"state": "expired"}), 404
+
+    data = upstream.json()
+    if data.get("state") in ("solved", "expired"):
+        sxng_camoufox.clear_captcha_and_resume_engine(session_id)
+    return jsonify(data), upstream.status_code
+
+
+@app.route('/captcha/<session_id>/screenshot', methods=['GET'])
+def captcha_screenshot(session_id: str):
+    """Proxy live JPEG screenshot of the Camoufox CAPTCHA page."""
+    _validate_captcha_session_id(session_id)
+    try:
+        upstream = sxng_camoufox.proxy_sidecar_request("GET", f"/captcha/{session_id}/screenshot")
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("Camoufox screenshot proxy error: %s", exc)
+        return Response("Camoufox sidecar unreachable", status=502, mimetype="text/plain")
+
+    if upstream.status_code != 200:
+        return Response(upstream.content, status=upstream.status_code, mimetype="text/plain")
+
+    return Response(
+        upstream.content,
+        mimetype="image/jpeg",
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+@app.route('/captcha/<session_id>/input', methods=['POST'])
+def captcha_input(session_id: str):
+    """Forward user mouse/keyboard events from the CAPTCHA canvas to Camoufox."""
+    _validate_captcha_session_id(session_id)
+    payload = sxng_request.get_json(silent=True) or {}
+    try:
+        upstream = sxng_camoufox.proxy_sidecar_request(
+            "POST", f"/captcha/{session_id}/input", json_body=payload
+        )
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("Camoufox input proxy error: %s", exc)
+        return jsonify({"state": "error", "error": str(exc)}), 502
+
+    data = upstream.json()
+    if data.get("state") in ("solved", "expired"):
+        sxng_camoufox.clear_captcha_and_resume_engine(session_id)
+    return jsonify(data), upstream.status_code
+
+
+@app.route('/captcha/<session_id>', methods=['DELETE'])
+def captcha_cancel(session_id: str):
+    """Cancel an active Camoufox CAPTCHA session."""
+    _validate_captcha_session_id(session_id)
+    sxng_camoufox.clear_captcha_and_resume_engine(session_id)
+    try:
+        sxng_camoufox.proxy_sidecar_request("DELETE", f"/captcha/{session_id}")
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.debug("Camoufox cancel proxy warning: %s", exc)
+    return jsonify({"status": "closed"})
 
 
 @app.route('/about', methods=['GET'])

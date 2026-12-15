@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verification Required - {{ engine_name|e }}</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #111318;
+      --panel: #1b1f27;
+      --border: #2e3440;
+      --text: #eceff4;
+      --muted: #9aa5b1;
+      --accent: #3b82f6;
+      --success: #22c55e;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.6rem 1rem;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .toolbar-title {
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+    .toolbar-status {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .toolbar-status.solved { color: var(--success); font-weight: 600; }
+    .toolbar-status.error { color: var(--danger); }
+    .toolbar-actions {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+    }
+    .toolbar button {
+      background: #272d38;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.35rem 0.7rem;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    .toolbar button:hover {
+      border-color: var(--accent);
+    }
+    .stage-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.75rem;
+      overflow: auto;
+    }
+    .stage {
+      position: relative;
+      max-width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #000;
+      outline: none;
+      user-select: none;
+    }
+    #captcha-screen {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      cursor: pointer;
+    }
+    .hint {
+      text-align: center;
+      font-size: 0.8rem;
+      color: var(--muted);
+      padding: 0.4rem 1rem 0.8rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <span class="toolbar-title">Complete verification for {{ engine_name|e }}</span>
+      <span id="status-text" class="toolbar-status">Connecting to browser session...</span>
+    </div>
+    <div class="toolbar-actions">
+      <button type="button" id="btn-back" title="Go back">Back</button>
+      <button type="button" id="btn-reload" title="Reload page">Reload</button>
+      <button type="button" id="btn-type" title="Send text input">Type text</button>
+    </div>
+  </div>
+  <div class="stage-wrap">
+    <div class="stage" id="stage" tabindex="0">
+      <img id="captcha-screen" alt="Interactive CAPTCHA verification screen" draggable="false">
+    </div>
+  </div>
+  <div class="hint">
+    Click, drag, scroll, or type directly on the page above. Once completed, cookies are saved in Camoufox and search will resume automatically.
+  </div>
+
+  <script>
+    (function () {
+      const sessionId = {{ session_id|tojson }};
+      const returnUrl = {{ return_url|tojson }};
+      const statusUrl = `/captcha/${sessionId}/status`;
+      const screenshotUrl = `/captcha/${sessionId}/screenshot`;
+      const inputUrl = `/captcha/${sessionId}/input`;
+
+      const img = document.getElementById("captcha-screen");
+      const stage = document.getElementById("stage");
+      const statusEl = document.getElementById("status-text");
+
+      let viewportWidth = 1280;
+      let viewportHeight = 800;
+      let stopped = false;
+      let isDragging = false;
+      let downPos = null;
+      let lastMoveAt = 0;
+
+      function setStatus(text, cls) {
+        statusEl.textContent = text;
+        statusEl.className = "toolbar-status" + (cls ? " " + cls : "");
+      }
+
+      function toViewportCoords(evt) {
+        const rect = img.getBoundingClientRect();
+        if (!rect.width || !rect.height) return { x: 0, y: 0 };
+        const scaleX = viewportWidth / rect.width;
+        const scaleY = viewportHeight / rect.height;
+        return {
+          x: Math.max(0, Math.min(viewportWidth, (evt.clientX - rect.left) * scaleX)),
+          y: Math.max(0, Math.min(viewportHeight, (evt.clientY - rect.top) * scaleY)),
+        };
+      }
+
+      function onSolved() {
+        if (stopped) return;
+        stopped = true;
+        setStatus("Verification completed! Resuming search...", "solved");
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage(
+            { type: "camoufox-captcha-solved", sessionId: sessionId },
+            window.location.origin
+          );
+        } else if (returnUrl) {
+          window.location.href = returnUrl;
+        }
+      }
+
+      async function sendInput(payload) {
+        if (stopped) return;
+        try {
+          const res = await fetch(inputUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.state === "solved") {
+              onSolved();
+              return;
+            }
+          }
+          refreshScreenshot();
+        } catch (err) {
+          setStatus("Input error: " + err.message, "error");
+        }
+      }
+
+      let loadingFrame = false;
+      function refreshScreenshot() {
+        if (stopped || loadingFrame) return;
+        loadingFrame = true;
+        const nextImg = new Image();
+        nextImg.onload = function () {
+          img.src = nextImg.src;
+          loadingFrame = false;
+        };
+        nextImg.onerror = function () {
+          loadingFrame = false;
+        };
+        nextImg.src = `${screenshotUrl}?t=${Date.now()}`;
+      }
+
+      async function pollStatus() {
+        if (stopped) return;
+        try {
+          const res = await fetch(statusUrl, { cache: "no-store" });
+          if (res.status === 404) {
+            stopped = true;
+            setStatus("Session expired. Please retry your search.", "error");
+            return;
+          }
+          const data = await res.json();
+          if (data.viewport) {
+            viewportWidth = data.viewport.width || viewportWidth;
+            viewportHeight = data.viewport.height || viewportHeight;
+          }
+          if (data.state === "solved") {
+            onSolved();
+            return;
+          }
+          if (data.state === "expired") {
+            stopped = true;
+            setStatus("Session expired. Please retry your search.", "error");
+            return;
+          }
+          setStatus("Waiting for verification...");
+        } catch (err) {
+          setStatus("Connection error: " + err.message, "error");
+        }
+      }
+
+      img.addEventListener("mousedown", function (evt) {
+        evt.preventDefault();
+        stage.focus();
+        isDragging = true;
+        downPos = toViewportCoords(evt);
+        sendInput({ action: "mousedown", x: downPos.x, y: downPos.y });
+      });
+
+      img.addEventListener("mousemove", function (evt) {
+        if (!isDragging) return;
+        const now = Date.now();
+        if (now - lastMoveAt < 80) return;
+        lastMoveAt = now;
+        const pos = toViewportCoords(evt);
+        sendInput({ action: "mousemove", x: pos.x, y: pos.y });
+      });
+
+      window.addEventListener("mouseup", function (evt) {
+        if (!isDragging) return;
+        isDragging = false;
+        const pos = toViewportCoords(evt);
+        sendInput({ action: "mouseup", x: pos.x, y: pos.y });
+      });
+
+      img.addEventListener("wheel", function (evt) {
+        evt.preventDefault();
+        const pos = toViewportCoords(evt);
+        sendInput({
+          action: "wheel",
+          x: pos.x,
+          y: pos.y,
+          delta_x: evt.deltaX,
+          delta_y: evt.deltaY,
+        });
+      }, { passive: false });
+
+      stage.addEventListener("keydown", function (evt) {
+        if (stopped) return;
+        evt.preventDefault();
+        if (evt.key.length === 1 && !evt.ctrlKey && !evt.metaKey && !evt.altKey) {
+          sendInput({ action: "type", text: evt.key });
+        } else {
+          sendInput({ action: "keydown", key: evt.key });
+        }
+      });
+
+      document.getElementById("btn-reload").addEventListener("click", function () {
+        sendInput({ action: "reload" });
+      });
+      document.getElementById("btn-back").addEventListener("click", function () {
+        sendInput({ action: "back" });
+      });
+      document.getElementById("btn-type").addEventListener("click", function () {
+        const text = window.prompt("Enter text to type into the focused field:");
+        if (text) sendInput({ action: "type", text: text });
+      });
+
+      pollStatus();
+      refreshScreenshot();
+      setInterval(refreshScreenshot, 450);
+      setInterval(pollStatus, 2000);
+    })();
+  </script>
+</body>
+</html>

@@ -66,6 +66,8 @@
       {%- include 'simple/elements/corrections.html' -%}
     {%- endif -%}
 
+    {%- include 'simple/elements/camoufox_captcha.html' -%}
+
     <div id="urls" role="main">
     {% for result in results %}
         {% if result.open_group and not only_template %}<div class="template_group_{{ result['template']|replace('.html', '') }}">{% endif %}

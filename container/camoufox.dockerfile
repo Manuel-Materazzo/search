@@ -56,14 +56,15 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY ./camoufox_service/ ./
 
 RUN useradd -m -u 1000 camoufox \
-    && mkdir -p /data/cookies /home/camoufox/.cache \
+    && mkdir -p /data/cookies /home/camoufox/.cache
+
+RUN --mount=type=secret,id=github_token,required=false \
+    if [ -f /run/secrets/github_token ]; then export GITHUB_TOKEN="$(cat /run/secrets/github_token)"; fi \
+    && HOME=/home/camoufox XDG_CACHE_HOME=/home/camoufox/.cache python -m camoufox fetch \
+    && chmod -R a+rX /usr/local/lib/python3.12/site-packages/fpgen \
     && chown -R camoufox:camoufox /app /data /home/camoufox
 
 USER camoufox
-
-RUN --mount=type=secret,id=github_token,required=false,uid=1000,gid=1000 \
-    if [ -f /run/secrets/github_token ]; then export GITHUB_TOKEN="$(cat /run/secrets/github_token)"; fi \
-    && python -m camoufox fetch
 
 VOLUME ["/data"]
 EXPOSE 8191

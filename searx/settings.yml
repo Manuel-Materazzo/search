@@ -123,6 +123,17 @@ valkey:
   # url: valkey://localhost:6379/0
   url: false
 
+camoufox:
+  # URL of the Camoufox sidecar service. Is overwritten by ${SEARXNG_CAMOUFOX_URL}.
+  # Example: http://camoufox:8191
+  url: ""
+  # Optional shared API key. Is overwritten by ${SEARXNG_CAMOUFOX_API_KEY}.
+  api_key: ""
+  # Per-request timeout (seconds) when talking to the Camoufox sidecar
+  timeout: 15.0
+  # How long (seconds) an engine is suspended while awaiting visual CAPTCHA completion
+  captcha_suspend_time: 300
+
 ui:
   # Custom static path - leave it blank if you didn't change
   static_path: ""
@@ -861,6 +872,12 @@ engines:
     shortcut: ddgw
     disabled: true
 
+  - name: duckduckgo camoufox
+    engine: duckduckgo_camoufox
+    shortcut: ddgcf
+    timeout: 15.0
+    disabled: true
+
   - name: duckduckgo images
     engine: duckduckgo_extra
     categories: [images]
@@ -1226,6 +1243,12 @@ engines:
   - name: google
     engine: google
     shortcut: go
+    disabled: true
+
+  - name: google camoufox
+    engine: google_camoufox
+    shortcut: gocf
+    timeout: 15.0
     disabled: true
 
   - name: google images
@@ -2414,6 +2437,13 @@ engines:
     categories: [general, web]
     inactive: true  # uses a Proof Of Work captcha https://github.com/searxng/searxng/pull/6669
 
+  - name: startpage camoufox
+    engine: startpage_camoufox
+    shortcut: spcf
+    categories: [general, web]
+    timeout: 15.0
+    disabled: true
+
   - name: startpage news
     engine: startpage
     startpage_categ: news
@@ -3337,6 +3367,13 @@ engines:
     categories: [general, web]
     brave_category: search
     # brave_spellcheck: true
+    disabled: true
+
+  - name: brave camoufox
+    engine: brave_camoufox
+    shortcut: brcf
+    categories: [general, web]
+    timeout: 15.0
     disabled: true
 
   - name: brave.images

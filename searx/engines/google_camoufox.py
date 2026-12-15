@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Google Search via Camoufox sidecar (parses standard JS-rendered desktop SERP)."""
+
+from __future__ import annotations
+
+import typing as t
+from urllib.parse import parse_qs, urlencode, urlparse
+
+from lxml import html as lxml_html
+
+from searx.camoufox import build_fetch_request, parse_sidecar_response
+from searx.utils import eval_xpath, eval_xpath_list, extract_text
+
+about = {
+    "website": "https://www.google.com",
+    "wikidata_id": "Q9366",
+    "official_api_documentation": "https://developers.google.com/custom-search/",
+    "use_official_api": False,
+    "require_api_key": False,
+    "results": "HTML",
+}
+
+categories = ["general", "web"]
+paging = True
+max_page = 50
+time_range_support = True
+safesearch = True
+
+time_range_dict = {
+    "day": "qdr:d",
+    "week": "qdr:w",
+    "month": "qdr:m",
+    "year": "qdr:y",
+}
+
+safesearch_dict = {
+    0: "off",
+    1: "medium",
+    2: "active",
+}
+
+
+def _clean_google_url(href: str) -> str | None:
+    if not href:
+        return None
+    if href.startswith("/url?"):
+        qs = parse_qs(urlparse(href).query)
+        target = (qs.get("q") or qs.get("url") or [""])[0]
+        href = target
+    if not href.startswith(("http://", "https://")):
+        return None
+    parsed = urlparse(href)
+    if parsed.netloc.endswith(".google.com") and parsed.path.startswith(("/search", "/sorry", "/preferences")):
+        return None
+    return href
+
+
+def request(query: str, params: dict[str, t.Any]) -> None:
+    q_params: dict[str, t.Any] = {
+        "q": query,
+        "ie": "utf8",
+        "oe": "utf8",
+        "num": 10,
+    }
+    pageno = int(params.get("pageno") or 1)
+    if pageno > 1:
+        q_params["start"] = (pageno - 1) * 10
+
+    time_range = params.get("time_range")
+    if time_range in time_range_dict:
+        q_params["tbs"] = time_range_dict[time_range]
+
+    safe = int(params.get("safesearch") or 0)
+    if safe in safesearch_dict:
+        q_params["safe"] = safesearch_dict[safe]
+
+    locale = str(params.get("searxng_locale") or "")
+    accept_lang: str | None = None
+    if locale and locale not in ("all", "auto"):
+        lang_code = locale.split("-")[0]
+        q_params["hl"] = lang_code
+        accept_lang = f"{locale},{lang_code};q=0.9"
+
+    target_url = f"https://www.google.com/search?{urlencode(q_params)}"
+    build_fetch_request(
+        params,
+        provider="google",
+        target_url=target_url,
+        wait_selector="#search, #rso",
+        settle_ms=400,
+        accept_language=accept_lang,
+    )
+
+
+def response(resp: t.Any) -> list[dict[str, t.Any]]:
+    raw_html = parse_sidecar_response(resp, engine_name="google camoufox", provider="google")
+    if not raw_html:
+        return []
+
+    dom = lxml_html.fromstring(raw_html)
+    results: list[dict[str, t.Any]] = []
+    seen_urls: set[str] = set()
+
+    # Standard desktop Google organic result containers
+    containers = eval_xpath_list(dom, '//div[@id="rso"]//div[contains(@class, "MjjYud") or contains(@class, "g")]')
+    if not containers:
+        containers = eval_xpath_list(dom, '//div[@id="search"]//div[.//h3 and .//a[@href]]')
+
+    for block in containers:
+        # Skip nested sub-containers if we already matched a parent
+        h3_nodes = eval_xpath_list(block, './/h3[1]')
+        if not h3_nodes:
+            continue
+        title = extract_text(h3_nodes[0]).strip()
+        if not title:
+            continue
+
+        link_nodes = eval_xpath_list(block, './/a[@href][.//h3][1]')
+        if not link_nodes:
+            link_nodes = eval_xpath_list(block, './/h3[1]/ancestor::a[@href][1]')
+        if not link_nodes:
+            continue
+
+        url = _clean_google_url(link_nodes[0].attrib.get("href", ""))
+        if not url or url in seen_urls:
+            continue
+
+        # Extract snippet text from common desktop Google snippet containers
+        content = ""
+        for xpath in (
+            './/div[contains(@class, "VwiC3b")]',
+            './/div[@data-sncf="1"]',
+            './/span[contains(@class, "aCOpRe")]',
+            './/div[contains(@class, "IsZvec")]',
+        ):
+            snippet_nodes = eval_xpath_list(block, xpath)
+            if snippet_nodes:
+                content = extract_text(snippet_nodes[0]).strip()
+                if content:
+                    break
+
+        seen_urls.add(url)
+        results.append(
+            {
+                "url": url,
+                "title": title,
+                "content": content,
+            }
+        )
+
+    # Related searches / suggestions
+    for sug_node in eval_xpath_list(dom, '//div[@id="botstuff"]//a//div[contains(@class, "s75CSd")]'):
+        sug = extract_text(sug_node).strip()
+        if sug:
+            results.append({"suggestion": sug})
+
+    # Spelling correction
+    corr_node = eval_xpath(dom, '//a[@id="fprsl"]')
+    if corr_node:
+        corr_text = extract_text(corr_node).strip()
+        if corr_text:
+            results.append({"correction": corr_text})
+
+    return results

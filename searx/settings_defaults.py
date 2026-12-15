@@ -239,6 +239,12 @@ SCHEMA: dict[str, t.Any] = {
     'valkey': {
         'url': SettingsValue((None, False, str), False, 'SEARXNG_VALKEY_URL'),
     },
+    'camoufox': {
+        'url': SettingsValue((None, False, str), '', 'SEARXNG_CAMOUFOX_URL'),
+        'api_key': SettingsValue((None, False, str), '', 'SEARXNG_CAMOUFOX_API_KEY'),
+        'timeout': SettingsValue(numbers.Real, 15.0),
+        'captcha_suspend_time': SettingsValue(int, 300),
+    },
     'ui': {
         'static_path': SettingsDirectoryValue(str, os.path.join(searx_dir, 'static')),
         'templates_path': SettingsDirectoryValue(str, os.path.join(searx_dir, 'templates')),

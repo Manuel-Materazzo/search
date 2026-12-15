@@ -212,7 +212,7 @@ class BrowserManager:
             return None
         return session
 
-    async def _resolve_google_goto_urls(self, ctx: Any, page_html: str) -> str:
+    async def _resolve_google_goto_urls(self, ctx: Any, page_html: str, referer_url: str) -> str:
         """Resolve Google ``/goto?url=...`` redirect links using the browser context's cookies."""
         matches = list(dict.fromkeys(re.findall(r'href="(/goto\?url=[^"]+)"', page_html)))
         if not matches:
@@ -225,7 +225,12 @@ class BrowserManager:
             target = f"https://www.google.com{unescaped}"
             async with sem:
                 try:
-                    resp = await ctx.request.get(target, max_redirects=0, timeout=3000)
+                    resp = await ctx.request.get(
+                        target,
+                        headers={"Referer": referer_url},
+                        max_redirects=0,
+                        timeout=3000,
+                    )
                     loc = resp.headers.get("location")
                     if loc and loc.startswith(("http://", "https://")):
                         return raw_href, loc
@@ -240,8 +245,46 @@ class BrowserManager:
             if loc:
                 updated = updated.replace(f'href="{raw_href}"', f'href="{html_lib.escape(loc, quote=True)}"')
                 resolved_count += 1
-        if resolved_count:
-            logger.debug("Resolved %d/%d Google /goto?url= links", resolved_count, len(matches))
+        logger.info("Resolved %d/%d Google /goto?url= links", resolved_count, len(matches))
+        return updated
+
+    async def _resolve_brave_go_urls(self, ctx: Any, page_html: str, referer_url: str) -> str:
+        """Resolve Brave ``/go/v1#...`` / ``/go/v1/...`` redirect links using the browser context."""
+        matches = list(dict.fromkeys(re.findall(r'href="(/go/v1[#/?][^"]+)"', page_html)))
+        if not matches:
+            return page_html
+
+        sem = asyncio.Semaphore(8)
+
+        async def _resolve_one(raw_href: str) -> tuple[str, str | None]:
+            unescaped = html_lib.unescape(raw_href)
+            token = unescaped[len("/go/v1") :].lstrip("#/?")
+            if not token:
+                return raw_href, None
+            target = f"https://search.brave.com/go/v1/{token}"
+            async with sem:
+                try:
+                    resp = await ctx.request.get(
+                        target,
+                        headers={"Referer": referer_url},
+                        max_redirects=0,
+                        timeout=3000,
+                    )
+                    loc = resp.headers.get("location")
+                    if loc and loc.startswith(("http://", "https://")) and "search.brave.com/go/" not in loc:
+                        return raw_href, loc
+                except Exception:  # pylint: disable=broad-except
+                    pass
+            return raw_href, None
+
+        resolved_pairs = await asyncio.gather(*(_resolve_one(m) for m in matches[:20]))
+        updated = page_html
+        resolved_count = 0
+        for raw_href, loc in resolved_pairs:
+            if loc:
+                updated = updated.replace(f'href="{raw_href}"', f'href="{html_lib.escape(loc, quote=True)}"')
+                resolved_count += 1
+        logger.info("Resolved %d/%d Brave /go/v1 links", resolved_count, len(matches))
         return updated
 
     async def fetch(self, req: FetchRequest) -> FetchResponse:
@@ -300,7 +343,9 @@ class BrowserManager:
                 )
 
             if provider_key == "google" and "/goto?url=" in html:
-                html = await self._resolve_google_goto_urls(ctx, html)
+                html = await self._resolve_google_goto_urls(ctx, html, final_url)
+            elif provider_key == "brave" and "/go/v1" in html:
+                html = await self._resolve_brave_go_urls(ctx, html, final_url)
 
             await self._save_cookies(provider_key)
             await page.close()

@@ -101,7 +101,6 @@ def request(query: str, params: dict[str, t.Any]) -> None:
         "pws": "0",
         "ie": "utf8",
         "oe": "utf8",
-        "num": 10,
     }
     pageno = int(params.get("pageno") or 1)
     if pageno > 1:
@@ -167,11 +166,12 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
         if not title:
             continue
 
-        # Walk up to the actual result card (avoid stopping at tiny inner @data-hveid link wrappers)
+        # Walk up to the actual top-level result card (never match arbitrary classes containing the letter 'g')
         content = ""
         parent_blocks = eval_xpath_list(
             anchor,
-            'ancestor::div[contains(@class, "MjjYud") or contains(@class, "g") or @data-rpos][1]',
+            'ancestor::div[contains(concat(" ", normalize-space(@class), " "), " MjjYud ") '
+            'or contains(concat(" ", normalize-space(@class), " "), " g ") or @data-rpos][1]',
         )
         if not parent_blocks:
             parent_blocks = eval_xpath_list(anchor, 'ancestor::div[parent::div[@id="rso"]][1]')
@@ -192,14 +192,14 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
                         content = cand
                         break
 
-            # Generic fallback: pick the longest descriptive text div inside the card not containing the link
+            # Generic fallback: pick the longest descriptive text div/span inside the card not containing the link
             if not content:
                 best = ""
-                for cand_div in eval_xpath_list(block, './/div[not(.//h3) and not(.//a) and not(.//cite)]'):
-                    txt = extract_text(cand_div).strip()
-                    if len(txt) > len(best) and txt != title:
+                for cand_el in eval_xpath_list(block, './/*[(self::div or self::span) and not(.//h3) and not(.//a) and not(.//cite)]'):
+                    txt = extract_text(cand_el).strip()
+                    if len(txt) > len(best) and txt != title and not txt.startswith(("http://", "https://")):
                         best = txt
-                if len(best) >= 25:
+                if len(best) >= 20:
                     content = best
 
         seen_urls.add(url)

@@ -106,17 +106,18 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
     if not raw_html:
         return []
 
-    # 1. Prefer Brave's embedded SvelteKit JSON payload (resilient to CSS/DOM changes)
-    results = _parse_brave_sveltekit_json(raw_html)
+    # 1. Try Brave's embedded SvelteKit JSON payload
+    svelte_results = _parse_brave_sveltekit_json(raw_html)
     dom = lxml_html.fromstring(raw_html)
 
-    # 2. Fallback to rendered DOM XPath extraction
-    if not results:
-        seen_urls: set[str] = set()
-        snippets = eval_xpath_list(dom, '//*[@data-type="web"]')
-        if not snippets:
-            snippets = eval_xpath_list(dom, '//*[@id="results"]//div[contains(@class, "snippet")]')
+    # 2. Also try rendered DOM XPath extraction if SvelteKit returned few/no results
+    dom_results: list[dict[str, t.Any]] = []
+    snippets = eval_xpath_list(dom, '//*[@data-type="web"]')
+    if not snippets:
+        snippets = eval_xpath_list(dom, '//*[@id="results"]//div[contains(@class, "snippet")]')
 
+    if len(svelte_results) < 3:
+        seen_urls: set[str] = set()
         for item in snippets:
             # Check all candidate <a> elements inside the snippet (preferred title links first, then any link)
             preferred_links = eval_xpath_list(
@@ -159,7 +160,7 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
                         break
 
             seen_urls.add(url)
-            results.append(
+            dom_results.append(
                 {
                     "url": url,
                     "title": title,
@@ -167,6 +168,7 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
                 }
             )
 
+    results = svelte_results if len(svelte_results) >= len(dom_results) else dom_results
     main_count = len(results)
 
     # Related queries
@@ -175,14 +177,19 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
         if sug:
             results.append({"suggestion": sug})
 
-    if main_count == 0:
+    if main_count <= 2:
         page_title = extract_text(eval_xpath(dom, '//title')).strip()
+        sample_snippet = (
+            lxml_html.tostring(snippets[0], encoding="unicode")[:400] if snippets else ""
+        )
         log.warning(
-            "brave camoufox parsed 0 results (html_len=%d, title=%r, has_sveltekit=%s, snippets=%d)",
-            len(raw_html),
+            "brave camoufox low results (main=%d, svelte=%d, dom=%d, snippets=%d, title=%r, sample=%r)",
+            main_count,
+            len(svelte_results),
+            len(dom_results),
+            len(snippets),
             page_title,
-            "data: [" in raw_html,
-            len(eval_xpath_list(dom, '//div[@data-type="web"]')),
+            sample_snippet,
         )
 
     return results

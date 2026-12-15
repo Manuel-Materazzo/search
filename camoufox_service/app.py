@@ -238,7 +238,7 @@ class BrowserManager:
 
             if req.wait_selector:
                 with contextlib.suppress(Exception):
-                    await page.wait_for_selector(req.wait_selector, timeout=min(req.timeout_ms, 5000))
+                    await page.wait_for_selector(req.wait_selector, timeout=min(req.timeout_ms, 8000))
 
             if req.settle_ms > 0:
                 await asyncio.sleep(req.settle_ms / 1000.0)

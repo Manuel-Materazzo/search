@@ -8,8 +8,11 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from lxml import html as lxml_html
 
+from searx import logger as sxng_logger
 from searx.camoufox import build_fetch_request, parse_sidecar_response
 from searx.utils import eval_xpath, eval_xpath_list, extract_text
+
+log = sxng_logger.getChild("google_camoufox")
 
 about = {
     "website": "https://www.google.com",
@@ -103,43 +106,43 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
     results: list[dict[str, t.Any]] = []
     seen_urls: set[str] = set()
 
-    # Standard desktop Google organic result containers
-    containers = eval_xpath_list(dom, '//div[@id="rso"]//div[contains(@class, "MjjYud") or contains(@class, "g")]')
-    if not containers:
-        containers = eval_xpath_list(dom, '//div[@id="search"]//div[.//h3 and .//a[@href]]')
+    # Resilient class-agnostic extraction: find all <a> elements containing an <h3> inside #rso / #search
+    anchors = eval_xpath_list(dom, '//div[@id="rso"]//a[@href][.//h3]')
+    if not anchors:
+        anchors = eval_xpath_list(dom, '//div[@id="search"]//a[@href][.//h3]')
+    if not anchors:
+        anchors = eval_xpath_list(dom, '//a[@href][.//h3]')
 
-    for block in containers:
-        # Skip nested sub-containers if we already matched a parent
-        h3_nodes = eval_xpath_list(block, './/h3[1]')
-        if not h3_nodes:
-            continue
-        title = extract_text(h3_nodes[0]).strip()
-        if not title:
-            continue
-
-        link_nodes = eval_xpath_list(block, './/a[@href][.//h3][1]')
-        if not link_nodes:
-            link_nodes = eval_xpath_list(block, './/h3[1]/ancestor::a[@href][1]')
-        if not link_nodes:
-            continue
-
-        url = _clean_google_url(link_nodes[0].attrib.get("href", ""))
+    for anchor in anchors:
+        url = _clean_google_url(anchor.attrib.get("href", ""))
         if not url or url in seen_urls:
             continue
 
-        # Extract snippet text from common desktop Google snippet containers
+        h3_nodes = eval_xpath_list(anchor, './/h3[1]')
+        title = extract_text(h3_nodes[0]).strip() if h3_nodes else extract_text(anchor).strip()
+        if not title:
+            continue
+
+        # Walk up to the nearest result container to extract snippet text
         content = ""
-        for xpath in (
-            './/div[contains(@class, "VwiC3b")]',
-            './/div[@data-sncf="1"]',
-            './/span[contains(@class, "aCOpRe")]',
-            './/div[contains(@class, "IsZvec")]',
-        ):
-            snippet_nodes = eval_xpath_list(block, xpath)
-            if snippet_nodes:
-                content = extract_text(snippet_nodes[0]).strip()
-                if content:
-                    break
+        parent_blocks = eval_xpath_list(
+            anchor,
+            'ancestor::div[contains(@class, "MjjYud") or contains(@class, "g") or @data-rpos or @data-snhf or @data-hveid][1]',
+        )
+        block = parent_blocks[0] if parent_blocks else anchor.getparent()
+        if block is not None:
+            for xpath in (
+                './/div[contains(@class, "VwiC3b")]',
+                './/div[@data-sncf="1"]',
+                './/div[@data-sncf="2"]',
+                './/span[contains(@class, "aCOpRe")]',
+                './/div[contains(@class, "IsZvec")]',
+            ):
+                snippet_nodes = eval_xpath_list(block, xpath)
+                if snippet_nodes:
+                    content = extract_text(snippet_nodes[0]).strip()
+                    if content:
+                        break
 
         seen_urls.add(url)
         results.append(
@@ -162,5 +165,9 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
         corr_text = extract_text(corr_node).strip()
         if corr_text:
             results.append({"correction": corr_text})
+
+    if not results:
+        page_title = extract_text(eval_xpath(dom, '//title')).strip()
+        log.warning("google camoufox parsed 0 results (html_len=%d, title=%r)", len(raw_html), page_title)
 
     return results

@@ -48,10 +48,15 @@ _PROVIDER_URL_MARKERS: dict[str, tuple[str, ...]] = {
 # Provider-specific HTML markers that indicate a CAPTCHA/challenge page
 _PROVIDER_HTML_MARKERS: dict[str, tuple[str, ...]] = {
     "google": (
-        "id=\"captcha-form\"",
-        "action=\"/sorry/index\"",
+        'id="captcha-form"',
+        'action="/sorry/index"',
         "our systems have detected unusual traffic",
         "recaptcha",
+        "consent.google.com/save",
+        "before you continue to google",
+        "prima di continuare su google",
+        "avant d'accéder à google",
+        "bevor sie zu google weitergehen",
     ),
     "startpage": (
         "sp-captcha",
@@ -73,6 +78,9 @@ _PROVIDER_HTML_MARKERS: dict[str, tuple[str, ...]] = {
         "proof-of-work",
         "verify you are human",
         "are you a robot",
+        "checking your browser",
+        "challenge-running",
+        "just a moment",
     ),
 }
 

@@ -8,8 +8,11 @@ from urllib.parse import urlencode
 
 from lxml import html as lxml_html
 
+from searx import logger as sxng_logger
 from searx.camoufox import build_fetch_request, parse_sidecar_response
-from searx.utils import eval_xpath_list, extract_text
+from searx.utils import eval_xpath, eval_xpath_list, extract_text
+
+log = sxng_logger.getChild("brave_camoufox")
 
 about = {
     "website": "https://search.brave.com",
@@ -66,62 +69,107 @@ def request(query: str, params: dict[str, t.Any]) -> None:
     )
 
 
+def _parse_brave_sveltekit_json(raw_html: str) -> list[dict[str, t.Any]]:
+    """Extract results from Brave's embedded SvelteKit JSON payload when present."""
+    try:
+        from searx.engines.brave import extract_json_data  # pylint: disable=import-outside-toplevel
+
+        json_data = extract_json_data(raw_html)
+        data = json_data["data"][1]["data"]
+        if data.get("noResults"):
+            return []
+        web_results = data["body"]["response"]["web"]["results"]
+    except Exception:  # pylint: disable=broad-except
+        return []
+
+    parsed: list[dict[str, t.Any]] = []
+    seen_urls: set[str] = set()
+    for item in web_results:
+        url = str(item.get("url") or "").strip()
+        title = str(item.get("title") or "").strip()
+        if not url.startswith(("http://", "https://")) or not title or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        parsed.append(
+            {
+                "url": url,
+                "title": title,
+                "content": str(item.get("description") or "").strip(),
+            }
+        )
+    return parsed
+
+
 def response(resp: t.Any) -> list[dict[str, t.Any]]:
     raw_html = parse_sidecar_response(resp, engine_name="brave camoufox", provider="brave")
     if not raw_html:
         return []
 
+    # 1. Prefer Brave's embedded SvelteKit JSON payload (resilient to CSS/DOM changes)
+    results = _parse_brave_sveltekit_json(raw_html)
     dom = lxml_html.fromstring(raw_html)
-    results: list[dict[str, t.Any]] = []
-    seen_urls: set[str] = set()
 
-    snippets = eval_xpath_list(dom, '//div[@id="results"]//div[@data-type="web"]')
-    if not snippets:
-        snippets = eval_xpath_list(dom, '//div[contains(@class, "snippet") and @data-type="web"]')
+    # 2. Fallback to rendered DOM XPath extraction
+    if not results:
+        seen_urls: set[str] = set()
+        snippets = eval_xpath_list(dom, '//div[@id="results"]//div[@data-type="web"]')
+        if not snippets:
+            snippets = eval_xpath_list(dom, '//div[contains(@class, "snippet") and @data-type="web"]')
+        if not snippets:
+            snippets = eval_xpath_list(dom, '//div[@id="results"]//div[contains(@class, "snippet")]')
 
-    for item in snippets:
-        link_nodes = eval_xpath_list(item, './/a[@href][.//div[contains(@class, "title")] or .//span[contains(@class, "title")]][1]')
-        if not link_nodes:
-            link_nodes = eval_xpath_list(item, './/a[contains(@class, "heading-serpresult") or contains(@class, "l1")][@href][1]')
-        if not link_nodes:
-            link_nodes = eval_xpath_list(item, './/a[@href][1]')
-        if not link_nodes:
-            continue
+        for item in snippets:
+            link_nodes = eval_xpath_list(
+                item, './/a[@href][.//div[contains(@class, "title")] or .//span[contains(@class, "title")] or .//h3][1]'
+            )
+            if not link_nodes:
+                link_nodes = eval_xpath_list(
+                    item, './/a[contains(@class, "heading-serpresult") or contains(@class, "l1")][@href][1]'
+                )
+            if not link_nodes:
+                link_nodes = eval_xpath_list(item, './/a[@href][1]')
+            if not link_nodes:
+                continue
 
-        url = link_nodes[0].attrib.get("href", "").strip()
-        if not url.startswith(("http://", "https://")) or url in seen_urls:
-            continue
+            url = link_nodes[0].attrib.get("href", "").strip()
+            if not url.startswith(("http://", "https://")) or url in seen_urls:
+                continue
 
-        title_nodes = eval_xpath_list(link_nodes[0], './/*[contains(@class, "title")]')
-        title = extract_text(title_nodes[0] if title_nodes else link_nodes[0]).strip()
-        if not title:
-            continue
+            title_nodes = eval_xpath_list(link_nodes[0], './/*[contains(@class, "title")] | .//h3')
+            title = extract_text(title_nodes[0] if title_nodes else link_nodes[0]).strip()
+            if not title:
+                continue
 
-        content = ""
-        for xpath in (
-            './/*[contains(@class, "snippet-description")]',
-            './/*[contains(@class, "generic-snippet")]//div[contains(@class, "content")]',
-            './/p[contains(@class, "snippet-description")]',
-        ):
-            desc_nodes = eval_xpath_list(item, xpath)
-            if desc_nodes:
-                content = extract_text(desc_nodes[0]).strip()
-                if content:
-                    break
+            content = ""
+            for xpath in (
+                './/*[contains(@class, "snippet-description")]',
+                './/*[contains(@class, "generic-snippet")]//div[contains(@class, "content")]',
+                './/p[contains(@class, "snippet-description")]',
+                './/div[contains(@class, "content")]',
+            ):
+                desc_nodes = eval_xpath_list(item, xpath)
+                if desc_nodes:
+                    content = extract_text(desc_nodes[0]).strip()
+                    if content:
+                        break
 
-        seen_urls.add(url)
-        results.append(
-            {
-                "url": url,
-                "title": title,
-                "content": content,
-            }
-        )
+            seen_urls.add(url)
+            results.append(
+                {
+                    "url": url,
+                    "title": title,
+                    "content": content,
+                }
+            )
 
     # Related queries
     for sug_node in eval_xpath_list(dom, '//div[@id="related-queries"]//a'):
         sug = extract_text(sug_node).strip()
         if sug:
             results.append({"suggestion": sug})
+
+    if not results:
+        page_title = extract_text(eval_xpath(dom, '//title')).strip()
+        log.warning("brave camoufox parsed 0 results (html_len=%d, title=%r)", len(raw_html), page_title)
 
     return results

@@ -111,6 +111,7 @@ def parse_sidecar_response(resp: t.Any, *, engine_name: str, provider: str) -> s
     status = data.get("status")
     if status == "captcha":
         session_id = str(data.get("session_id") or "")
+        log.warning("Camoufox CAPTCHA required for %s (session=%s, url=%s)", engine_name, session_id, data.get("url", ""))
         if session_id:
             register_captcha(
                 session_id=session_id,
@@ -125,6 +126,7 @@ def parse_sidecar_response(resp: t.Any, *, engine_name: str, provider: str) -> s
 
     if status != "ok":
         err = data.get("error") or f"Camoufox fetch failed with status={status!r}"
+        log.warning("Camoufox error for %s: %s", engine_name, err)
         raise SearxEngineResponseException(str(err))
 
     # Successful fetch clears any stale CAPTCHA challenge for this engine

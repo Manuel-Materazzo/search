@@ -48,14 +48,17 @@ safesearch_dict = {
 def _clean_google_url(href: str) -> str | None:
     if not href:
         return None
-    if href.startswith("/url?"):
+    if href.startswith("/url?") or (
+        href.startswith(("http://", "https://")) and urlparse(href).path == "/url" and "google." in urlparse(href).netloc
+    ):
         qs = parse_qs(urlparse(href).query)
-        target = (qs.get("q") or qs.get("url") or [""])[0]
-        href = target
+        href = (qs.get("q") or qs.get("url") or [""])[0]
     if not href.startswith(("http://", "https://")):
         return None
     parsed = urlparse(href)
-    if parsed.netloc.endswith(".google.com") and parsed.path.startswith(("/search", "/sorry", "/preferences")):
+    if parsed.netloc.endswith(".google.com") and parsed.path.startswith(
+        ("/search", "/sorry", "/preferences", "/aclk", "/imgres")
+    ):
         return None
     return href
 
@@ -106,19 +109,27 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
     results: list[dict[str, t.Any]] = []
     seen_urls: set[str] = set()
 
-    # Resilient class-agnostic extraction: find all <a> elements containing an <h3> inside #rso / #search
-    anchors = eval_xpath_list(dom, '//div[@id="rso"]//a[@href][.//h3]')
+    # Resilient class-agnostic extraction:
+    # 1. <a> wrapping <h3> (classic desktop)
+    # 2. <h3> wrapping <a> (alternate layout)
+    # 3. <a> wrapping role="heading" inside #rso/#search
+    anchors = eval_xpath_list(dom, '//div[@id="rso"]//a[@href][.//h3] | //div[@id="rso"]//h3//a[@href]')
     if not anchors:
-        anchors = eval_xpath_list(dom, '//div[@id="search"]//a[@href][.//h3]')
+        anchors = eval_xpath_list(dom, '//div[@id="search"]//a[@href][.//h3] | //div[@id="search"]//h3//a[@href]')
     if not anchors:
-        anchors = eval_xpath_list(dom, '//a[@href][.//h3]')
+        anchors = eval_xpath_list(
+            dom,
+            '//div[@id="rso" or @id="search"]//a[@href][.//*[@role="heading"]]',
+        )
+    if not anchors:
+        anchors = eval_xpath_list(dom, '//a[@href][.//h3] | //h3//a[@href]')
 
     for anchor in anchors:
         url = _clean_google_url(anchor.attrib.get("href", ""))
         if not url or url in seen_urls:
             continue
 
-        h3_nodes = eval_xpath_list(anchor, './/h3[1]')
+        h3_nodes = eval_xpath_list(anchor, './/h3[1] | .//*[@role="heading"][1]')
         title = extract_text(h3_nodes[0]).strip() if h3_nodes else extract_text(anchor).strip()
         if not title:
             continue
@@ -168,6 +179,19 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
 
     if not results:
         page_title = extract_text(eval_xpath(dom, '//title')).strip()
-        log.warning("google camoufox parsed 0 results (html_len=%d, title=%r)", len(raw_html), page_title)
+        rso_cnt = len(eval_xpath_list(dom, '//div[@id="rso"]'))
+        h3_nodes = eval_xpath_list(dom, '//h3')
+        sample_h3 = [extract_text(n).strip()[:50] for n in h3_nodes[:3]]
+        sample_hrefs = [a.attrib.get("href", "")[:80] for a in anchors[:3]]
+        log.warning(
+            "google camoufox parsed 0 results (html_len=%d, title=%r, rso=%d, h3=%d, anchors=%d, sample_h3=%r, sample_hrefs=%r)",
+            len(raw_html),
+            page_title,
+            rso_cnt,
+            len(h3_nodes),
+            len(anchors),
+            sample_h3,
+            sample_hrefs,
+        )
 
     return results

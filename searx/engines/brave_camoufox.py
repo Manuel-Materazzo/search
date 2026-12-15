@@ -63,8 +63,8 @@ def request(query: str, params: dict[str, t.Any]) -> None:
         params,
         provider="brave",
         target_url=target_url,
-        wait_selector='div.snippet[data-type="web"], #results',
-        settle_ms=500,
+        wait_selector='div[data-type="web"], .snippet',
+        settle_ms=600,
         accept_language=accept_lang,
     )
 
@@ -162,14 +162,22 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
                 }
             )
 
+    main_count = len(results)
+
     # Related queries
     for sug_node in eval_xpath_list(dom, '//div[@id="related-queries"]//a'):
         sug = extract_text(sug_node).strip()
         if sug:
             results.append({"suggestion": sug})
 
-    if not results:
+    if main_count == 0:
         page_title = extract_text(eval_xpath(dom, '//title')).strip()
-        log.warning("brave camoufox parsed 0 results (html_len=%d, title=%r)", len(raw_html), page_title)
+        log.warning(
+            "brave camoufox parsed 0 results (html_len=%d, title=%r, has_sveltekit=%s, snippets=%d)",
+            len(raw_html),
+            page_title,
+            "data: [" in raw_html,
+            len(eval_xpath_list(dom, '//div[@data-type="web"]')),
+        )
 
     return results

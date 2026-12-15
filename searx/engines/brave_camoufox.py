@@ -113,11 +113,9 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
     # 2. Fallback to rendered DOM XPath extraction
     if not results:
         seen_urls: set[str] = set()
-        snippets = eval_xpath_list(dom, '//div[@id="results"]//div[@data-type="web"]')
+        snippets = eval_xpath_list(dom, '//*[@data-type="web"]')
         if not snippets:
-            snippets = eval_xpath_list(dom, '//div[contains(@class, "snippet") and @data-type="web"]')
-        if not snippets:
-            snippets = eval_xpath_list(dom, '//div[@id="results"]//div[contains(@class, "snippet")]')
+            snippets = eval_xpath_list(dom, '//*[@id="results"]//div[contains(@class, "snippet")]')
 
         for item in snippets:
             # Check all candidate <a> elements inside the snippet (preferred title links first, then any link)
@@ -151,11 +149,13 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
                 './/*[contains(@class, "generic-snippet")]//div[contains(@class, "content")]',
                 './/p[contains(@class, "snippet-description")]',
                 './/div[contains(@class, "content")]',
+                './/p',
             ):
                 desc_nodes = eval_xpath_list(item, xpath)
                 if desc_nodes:
-                    content = extract_text(desc_nodes[0]).strip()
-                    if content:
+                    cand = extract_text(desc_nodes[0]).strip()
+                    if cand and cand != title:
+                        content = cand
                         break
 
             seen_urls.add(url)

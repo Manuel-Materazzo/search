@@ -165,26 +165,40 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
         if not title:
             continue
 
-        # Walk up to the nearest result container to extract snippet text
+        # Walk up to the actual result card (avoid stopping at tiny inner @data-hveid link wrappers)
         content = ""
         parent_blocks = eval_xpath_list(
             anchor,
-            'ancestor::div[contains(@class, "MjjYud") or contains(@class, "g") or @data-rpos or @data-snhf or @data-hveid][1]',
+            'ancestor::div[contains(@class, "MjjYud") or contains(@class, "g") or @data-rpos][1]',
         )
+        if not parent_blocks:
+            parent_blocks = eval_xpath_list(anchor, 'ancestor::div[parent::div[@id="rso"]][1]')
         block = parent_blocks[0] if parent_blocks else anchor.getparent()
         if block is not None:
             for xpath in (
                 './/div[contains(@class, "VwiC3b")]',
                 './/div[@data-sncf="1"]',
                 './/div[@data-sncf="2"]',
+                './/div[contains(@style, "-webkit-line-clamp")]',
                 './/span[contains(@class, "aCOpRe")]',
                 './/div[contains(@class, "IsZvec")]',
             ):
                 snippet_nodes = eval_xpath_list(block, xpath)
                 if snippet_nodes:
-                    content = extract_text(snippet_nodes[0]).strip()
-                    if content:
+                    cand = extract_text(snippet_nodes[0]).strip()
+                    if cand and cand != title:
+                        content = cand
                         break
+
+            # Generic fallback: pick the longest descriptive text div inside the card not containing the link
+            if not content:
+                best = ""
+                for cand_div in eval_xpath_list(block, './/div[not(.//h3) and not(.//a) and not(.//cite)]'):
+                    txt = extract_text(cand_div).strip()
+                    if len(txt) > len(best) and txt != title:
+                        best = txt
+                if len(best) >= 25:
+                    content = best
 
         seen_urls.add(url)
         results.append(

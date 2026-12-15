@@ -972,6 +972,16 @@ def captcha_cancel(session_id: str):
     return jsonify({"status": "closed"})
 
 
+@app.route('/camoufox/go/<token>', methods=['GET'])
+def camoufox_lazy_redirect(token: str):
+    """Lazily resolve a single Google/Brave redirect link on click via Camoufox."""
+    _validate_captcha_session_id(token)
+    dest = sxng_camoufox.resolve_redirect(token)
+    if not dest:
+        return Response("Redirect link expired or not found.", status=404, mimetype="text/plain")
+    return redirect(dest, 302)
+
+
 @app.route('/about', methods=['GET'])
 def about():
     """Redirect to about page"""

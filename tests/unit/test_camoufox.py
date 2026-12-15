@@ -302,6 +302,21 @@ class TestCamoufoxClientAndEngines(unittest.TestCase):
         self.assertEqual(results[0]["title"], "Brave Redirect Result")
         self.assertEqual(results[0]["content"], "A snippet using Brave /go/v1 token.")
 
+    @mock.patch("searx.camoufox.get_setting", return_value="https://search.example.com/")
+    @mock.patch("searx.camoufox.proxy_sidecar_request")
+    def test_lazy_redirect_register_and_resolve(self, mock_proxy, _mock_setting):
+        mock_proxy.return_value = _MockResponse({"url": "https://www.speedtest.net/", "resolved": True}, 200)
+        local_url = camoufox.register_redirect(
+            provider="google",
+            target_url="https://www.google.com/goto?url=CAES123",
+            referer="https://www.google.com/search?q=test",
+        )
+        self.assertTrue(local_url.startswith("https://search.example.com/camoufox/go/"))
+        token = local_url.rsplit("/", 1)[-1]
+        resolved = camoufox.resolve_redirect(token)
+        self.assertEqual(resolved, "https://www.speedtest.net/")
+        mock_proxy.assert_called_once()
+
     def test_brave_camoufox_skips_internal_and_empty_links(self):
         html = """
         <html><body>

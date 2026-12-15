@@ -76,6 +76,17 @@ class FetchResponse(BaseModel):
     error: str | None = None
 
 
+class ResolveRequest(BaseModel):
+    provider: str = Field(..., min_length=1, max_length=64)
+    url: str = Field(..., min_length=1)
+    referer: str = ""
+
+
+class ResolveResponse(BaseModel):
+    url: str
+    resolved: bool = False
+
+
 class CaptchaInputRequest(BaseModel):
     action: Literal["click", "mousedown", "mousemove", "mouseup", "wheel", "keydown", "type", "reload", "back"]
     x: float | None = None
@@ -212,41 +223,63 @@ class BrowserManager:
             return None
         return session
 
-    async def _resolve_google_goto_urls(self, ctx: Any, page_html: str, referer_url: str) -> str:
-        """Resolve Google ``/goto?url=...`` redirect links using the browser context's cookies."""
-        matches = list(dict.fromkeys(re.findall(r'href="(/goto\?url=[^"]+)"', page_html)))
-        if not matches:
-            return page_html
+    async def resolve_redirect(self, req: ResolveRequest) -> ResolveResponse:
+        """Lazily resolve a single Google ``/goto?url=`` or Brave ``/go/v1/`` link inside Camoufox."""
+        if not self.ready:
+            return ResolveResponse(url=req.url, resolved=False)
 
-        sem = asyncio.Semaphore(8)
+        allowed_prefixes = (
+            "https://www.google.com/goto?url=",
+            "https://search.brave.com/go/v1/",
+            "https://search.brave.com/go/v1#",
+        )
+        if not req.url.startswith(allowed_prefixes):
+            raise HTTPException(status_code=400, detail="URL is not an allowed redirect target")
 
-        async def _resolve_one(raw_href: str) -> tuple[str, str | None]:
-            unescaped = html_lib.unescape(raw_href)
-            target = f"https://www.google.com{unescaped}"
-            async with sem:
-                try:
-                    resp = await ctx.request.get(
-                        target,
-                        headers={"Referer": referer_url},
-                        max_redirects=0,
-                        timeout=3000,
-                    )
-                    loc = resp.headers.get("location")
-                    if loc and loc.startswith(("http://", "https://")):
-                        return raw_href, loc
-                except Exception:  # pylint: disable=broad-except
-                    pass
-            return raw_href, None
+        provider_key = req.provider.lower().strip()
+        ctx = await self._get_context(provider_key)
+        target = req.url
+        if target.startswith("https://search.brave.com/go/v1#"):
+            target = "https://search.brave.com/go/v1/" + target.split("#", 1)[1]
 
-        resolved_pairs = await asyncio.gather(*(_resolve_one(m) for m in matches[:20]))
-        updated = page_html
-        resolved_count = 0
-        for raw_href, loc in resolved_pairs:
-            if loc:
-                updated = updated.replace(f'href="{raw_href}"', f'href="{html_lib.escape(loc, quote=True)}"')
-                resolved_count += 1
-        logger.info("Resolved %d/%d Google /goto?url= links", resolved_count, len(matches))
-        return updated
+        headers: dict[str, str] = {
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-Site": "same-origin",
+            "Sec-Fetch-User": "?1",
+            "Upgrade-Insecure-Requests": "1",
+        }
+        if req.referer:
+            headers["Referer"] = req.referer
+
+        try:
+            resp = await ctx.request.get(target, headers=headers, max_redirects=0, timeout=5000)
+            loc = resp.headers.get("location")
+            if loc and loc.startswith(("http://", "https://")):
+                return ResolveResponse(url=loc, resolved=True)
+
+            # Fallback: check 200 HTML for meta refresh or JS window.location redirect
+            body = await resp.text()
+            meta_match = re.search(
+                r'<meta[^>]+http-equiv=["\']?refresh["\']?[^>]+url=([^"\'>\s]+)',
+                body,
+                re.IGNORECASE,
+            )
+            if meta_match:
+                cand = html_lib.unescape(meta_match.group(1)).strip().strip("'\"")
+                if cand.startswith(("http://", "https://")):
+                    return ResolveResponse(url=cand, resolved=True)
+
+            js_match = re.search(
+                r'(?:window\.)?location(?:\.href|\.replace)?\s*(?:=|\()\s*["\'](https?://[^"\']+)["\']',
+                body,
+            )
+            if js_match:
+                return ResolveResponse(url=html_lib.unescape(js_match.group(1)), resolved=True)
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.warning("Lazy redirect resolve failed for %s: %s", provider_key, exc)
+
+        return ResolveResponse(url=req.url, resolved=False)
 
     async def _resolve_brave_go_urls(self, ctx: Any, page_html: str, referer_url: str) -> str:
         """Resolve Brave ``/go/v1#...`` / ``/go/v1/...`` redirect links using the browser context."""
@@ -342,9 +375,7 @@ class BrowserManager:
                     provider=provider_key,
                 )
 
-            if provider_key == "google" and "/goto?url=" in html:
-                html = await self._resolve_google_goto_urls(ctx, html, final_url)
-            elif provider_key == "brave" and "/go/v1" in html:
+            if provider_key == "brave" and "/go/v1" in html:
                 html = await self._resolve_brave_go_urls(ctx, html, final_url)
 
             await self._save_cookies(provider_key)
@@ -493,6 +524,11 @@ async def health() -> dict[str, Any]:
 @app.post("/fetch", response_model=FetchResponse, dependencies=[Depends(verify_api_key)])
 async def fetch_page(req: FetchRequest) -> FetchResponse:
     return await manager.fetch(req)
+
+
+@app.post("/resolve", response_model=ResolveResponse, dependencies=[Depends(verify_api_key)])
+async def resolve_redirect(req: ResolveRequest) -> ResolveResponse:
+    return await manager.resolve_redirect(req)
 
 
 @app.get("/captcha/{session_id}/status", dependencies=[Depends(verify_api_key)])

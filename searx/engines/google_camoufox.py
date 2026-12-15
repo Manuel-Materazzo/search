@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from lxml import html as lxml_html
 
 from searx import logger as sxng_logger
-from searx.camoufox import build_fetch_request, parse_sidecar_response
+from searx.camoufox import build_fetch_request, parse_sidecar_response, register_redirect
 from searx.utils import eval_xpath, eval_xpath_list, extract_text
 
 log = sxng_logger.getChild("google_camoufox")
@@ -127,10 +127,18 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
     if not anchors:
         anchors = eval_xpath_list(dom, '//a[@href][.//h3] | //h3//a[@href]')
 
+    search_url = ""
+    search_params = getattr(resp, "search_params", None)
+    if isinstance(search_params, dict):
+        search_url = str((search_params.get("json") or {}).get("url") or "")
+
     for anchor in anchors:
         url = _clean_google_url(anchor.attrib.get("href", ""))
         if not url or url in seen_urls:
             continue
+        raw_url = url
+        if url.startswith("https://www.google.com/goto?url="):
+            url = register_redirect(provider="google", target_url=url, referer=search_url)
 
         h3_nodes = eval_xpath_list(anchor, './/h3[1] | .//*[@role="heading"][1]')
         title = extract_text(h3_nodes[0]).strip() if h3_nodes else extract_text(anchor).strip()
@@ -173,7 +181,7 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
                 if len(best) >= 20:
                     content = best
 
-        seen_urls.add(url)
+        seen_urls.add(raw_url)
         results.append(
             {
                 "url": url,

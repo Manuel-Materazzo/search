@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import threading
 import time
 import typing as t
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from searx import get_setting, logger
@@ -37,6 +39,25 @@ _lock = threading.Lock()
 _challenges_by_id: dict[str, CaptchaChallenge] = {}
 # Maps engine_name -> session_id
 _challenge_by_engine: dict[str, str] = {}
+
+REDIRECT_TTL = 3600
+MAX_REDIRECTS = 2000
+
+
+@dataclass
+class LazyRedirect:
+    """Represents a click-time redirect to be lazily resolved via Camoufox."""
+
+    provider: str
+    target_url: str
+    referer: str = ""
+    created_at: float = field(default_factory=time.time)
+
+    def is_expired(self, ttl: int = REDIRECT_TTL) -> bool:
+        return (time.time() - self.created_at) > ttl
+
+
+_redirects: OrderedDict[str, LazyRedirect] = OrderedDict()
 
 
 def get_sidecar_url() -> str:
@@ -210,6 +231,59 @@ def clear_captcha_and_resume_engine(session_id: str) -> str | None:
             log.warning("Failed to resume engine '%s': %s", engine_name, exc)
 
     return engine_name
+
+
+def register_redirect(*, provider: str, target_url: str, referer: str = "") -> str:
+    """Register a lazy click-time redirect and return the local SearXNG URL (or ``target_url`` if no base_url)."""
+    base_url = get_setting("server.base_url", False)
+    if not base_url or not isinstance(base_url, str):
+        return target_url
+
+    token = secrets.token_hex(12)
+    entry = LazyRedirect(provider=provider, target_url=target_url, referer=referer)
+    with _lock:
+        _redirects[token] = entry
+        while len(_redirects) > MAX_REDIRECTS:
+            _redirects.popitem(last=False)
+
+    return f"{base_url.rstrip('/')}/camoufox/go/{token}"
+
+
+def get_redirect(token: str) -> LazyRedirect | None:
+    with _lock:
+        entry = _redirects.get(token)
+        if entry is None:
+            return None
+        if entry.is_expired():
+            _redirects.pop(token, None)
+            return None
+        return entry
+
+
+def resolve_redirect(token: str) -> str | None:
+    """Resolve a registered lazy redirect token via the Camoufox sidecar."""
+    entry = get_redirect(token)
+    if entry is None:
+        return None
+    try:
+        resp = proxy_sidecar_request(
+            "POST",
+            "/resolve",
+            json_body={
+                "provider": entry.provider,
+                "url": entry.target_url,
+                "referer": entry.referer,
+            },
+            timeout=8.0,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            resolved = str(data.get("url") or "")
+            if resolved.startswith(("http://", "https://")):
+                return resolved
+    except Exception as exc:  # pylint: disable=broad-except
+        log.warning("Camoufox lazy redirect error: %s", exc)
+    return entry.target_url
 
 
 def proxy_sidecar_request(

@@ -97,6 +97,8 @@ def _resolve_goto_urls(results: list[dict[str, t.Any]]) -> None:
 def request(query: str, params: dict[str, t.Any]) -> None:
     q_params: dict[str, t.Any] = {
         "q": query,
+        "udm": "14",
+        "pws": "0",
         "ie": "utf8",
         "oe": "utf8",
         "num": 10,

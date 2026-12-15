@@ -141,6 +141,8 @@ class TestCamoufoxClientAndEngines(unittest.TestCase):
         self.assertEqual(params["method"], "POST")
         self.assertEqual(params["headers"]["X-Camoufox-Key"], "secret-key")
         self.assertEqual(params["json"]["provider"], "google")
+        self.assertIn("udm=14", params["json"]["url"])
+        self.assertIn("pws=0", params["json"]["url"])
         self.assertIn("start=10", params["json"]["url"])
         self.assertIn("tbs=qdr%3Aw", params["json"]["url"])
         self.assertIn("safe=active", params["json"]["url"])

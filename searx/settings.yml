@@ -875,6 +875,7 @@ engines:
   - name: duckduckgo camoufox
     engine: duckduckgo_camoufox
     shortcut: ddgcf
+    enable_http: true
     timeout: 15.0
     disabled: true
 
@@ -1248,6 +1249,7 @@ engines:
   - name: google camoufox
     engine: google_camoufox
     shortcut: gocf
+    enable_http: true
     timeout: 15.0
     disabled: true
 
@@ -2441,6 +2443,7 @@ engines:
     engine: startpage_camoufox
     shortcut: spcf
     categories: [general, web]
+    enable_http: true
     timeout: 15.0
     disabled: true
 
@@ -3373,6 +3376,7 @@ engines:
     engine: brave_camoufox
     shortcut: brcf
     categories: [general, web]
+    enable_http: true
     timeout: 15.0
     disabled: true
 

@@ -24,6 +24,8 @@ categories = ["general", "web"]
 paging = False
 time_range_support = True
 safesearch = True
+enable_http = True
+enable_http2 = False
 
 time_range_dict = {
     "day": "d",

@@ -25,6 +25,8 @@ paging = True
 max_page = 10
 time_range_support = True
 safesearch = False
+enable_http = True
+enable_http2 = False
 
 time_range_dict = {
     "day": "pd",

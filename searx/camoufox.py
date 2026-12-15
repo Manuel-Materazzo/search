@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import typing as t
@@ -39,20 +40,20 @@ _challenge_by_engine: dict[str, str] = {}
 
 
 def get_sidecar_url() -> str:
-    url = str(get_setting("camoufox.url") or "").strip().rstrip("/")
+    url = str(get_setting("camoufox.url", "") or os.environ.get("SEARXNG_CAMOUFOX_URL", "")).strip().rstrip("/")
     return url
 
 
 def get_sidecar_api_key() -> str:
-    return str(get_setting("camoufox.api_key") or "").strip()
+    return str(get_setting("camoufox.api_key", "") or os.environ.get("SEARXNG_CAMOUFOX_API_KEY", "")).strip()
 
 
 def get_sidecar_timeout() -> float:
-    return float(get_setting("camoufox.timeout") or 15.0)
+    return float(get_setting("camoufox.timeout", 15.0) or 15.0)
 
 
 def get_captcha_suspend_time() -> int:
-    return int(get_setting("camoufox.captcha_suspend_time") or 300)
+    return int(get_setting("camoufox.captcha_suspend_time", 300) or 300)
 
 
 def build_sidecar_headers() -> dict[str, str]:

@@ -25,6 +25,8 @@ paging = True
 max_page = 50
 time_range_support = True
 safesearch = True
+enable_http = True
+enable_http2 = False
 
 time_range_dict = {
     "day": "qdr:d",

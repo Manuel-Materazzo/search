@@ -267,3 +267,39 @@ class TestCamoufoxClientAndEngines(unittest.TestCase):
     def test_sidecar_error_raises_response_exception(self):
         with self.assertRaises(SearxEngineResponseException):
             google_camoufox.response(_MockResponse({"status": "error", "error": "timeout"}))
+
+    @mock.patch("searx.engines.google_camoufox._resolve_goto_urls")
+    def test_google_camoufox_goto_url_handling(self, mock_resolve):
+        html = """
+        <html><body>
+          <div id="rso">
+            <div class="MjjYud">
+              <a href="/goto?url=CAESVwHEIkXXKOXXJHIZVbw"><h3>Speedtest by Ookla</h3></a>
+              <div class="VwiC3b">Test your internet speed.</div>
+            </div>
+          </div>
+        </body></html>
+        """
+        results = google_camoufox.response(_MockResponse({"status": "ok", "html": html}))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["url"], "https://www.google.com/goto?url=CAESVwHEIkXXKOXXJHIZVbw")
+        self.assertEqual(results[0]["title"], "Speedtest by Ookla")
+        mock_resolve.assert_called_once()
+
+    def test_brave_camoufox_skips_internal_and_empty_links(self):
+        html = """
+        <html><body>
+          <div id="results">
+            <div class="snippet" data-type="web">
+              <a href="/search?q=internal"><img src="icon.png"/></a>
+              <a href="https://example.com/page"><span>Example Page Title</span></a>
+              <div class="content">Example description text.</div>
+            </div>
+          </div>
+        </body></html>
+        """
+        results = brave_camoufox.response(_MockResponse({"status": "ok", "html": html}))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["url"], "https://example.com/page")
+        self.assertEqual(results[0]["title"], "Example Page Title")
+        self.assertEqual(results[0]["content"], "Example description text.")

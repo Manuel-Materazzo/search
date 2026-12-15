@@ -48,6 +48,8 @@ safesearch_dict = {
 def _clean_google_url(href: str) -> str | None:
     if not href:
         return None
+    if href.startswith("/goto?url="):
+        return f"https://www.google.com{href}"
     if href.startswith("/url?") or (
         href.startswith(("http://", "https://")) and urlparse(href).path == "/url" and "google." in urlparse(href).netloc
     ):
@@ -61,6 +63,35 @@ def _clean_google_url(href: str) -> str | None:
     ):
         return None
     return href
+
+
+def _resolve_goto_urls(results: list[dict[str, t.Any]]) -> None:
+    """Resolve Google's ``/goto?url=`` redirect links to their true destination URLs when possible."""
+    goto_items = [r for r in results if r.get("url", "").startswith("https://www.google.com/goto?url=")]
+    if not goto_items:
+        return
+    try:
+        from concurrent.futures import ThreadPoolExecutor  # pylint: disable=import-outside-toplevel
+        from curl_cffi import requests as cffi_requests  # pylint: disable=import-outside-toplevel
+
+        def _resolve_one(item: dict[str, t.Any]) -> None:
+            try:
+                r = cffi_requests.get(
+                    item["url"],
+                    allow_redirects=False,
+                    timeout=2.5,
+                    impersonate="chrome",
+                )
+                loc = r.headers.get("location") or r.headers.get("Location")
+                if loc and loc.startswith(("http://", "https://")):
+                    item["url"] = loc
+            except Exception:  # pylint: disable=broad-except
+                pass
+
+        with ThreadPoolExecutor(max_workers=min(8, len(goto_items))) as pool:
+            list(pool.map(_resolve_one, goto_items, timeout=4.0))
+    except Exception:  # pylint: disable=broad-except
+        pass
 
 
 def request(query: str, params: dict[str, t.Any]) -> None:
@@ -163,6 +194,9 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
                 "content": content,
             }
         )
+
+    # Resolve /goto?url=... redirects to direct destination URLs (falls back gracefully)
+    _resolve_goto_urls(results)
 
     # Related searches / suggestions
     for sug_node in eval_xpath_list(dom, '//div[@id="botstuff"]//a//div[contains(@class, "s75CSd")]'):

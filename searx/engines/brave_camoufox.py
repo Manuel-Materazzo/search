@@ -79,7 +79,8 @@ def _parse_brave_sveltekit_json(raw_html: str) -> list[dict[str, t.Any]]:
         if data.get("noResults"):
             return []
         web_results = data["body"]["response"]["web"]["results"]
-    except Exception:  # pylint: disable=broad-except
+    except Exception as exc:  # pylint: disable=broad-except
+        log.warning("brave camoufox SvelteKit JSON parse skipped: %s", exc)
         return []
 
     parsed: list[dict[str, t.Any]] = []
@@ -119,25 +120,29 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
             snippets = eval_xpath_list(dom, '//div[@id="results"]//div[contains(@class, "snippet")]')
 
         for item in snippets:
-            link_nodes = eval_xpath_list(
-                item, './/a[@href][.//div[contains(@class, "title")] or .//span[contains(@class, "title")] or .//h3][1]'
+            # Check all candidate <a> elements inside the snippet (preferred title links first, then any link)
+            preferred_links = eval_xpath_list(
+                item, './/a[@href][.//div[contains(@class, "title")] or .//span[contains(@class, "title")] or .//h3]'
             )
-            if not link_nodes:
-                link_nodes = eval_xpath_list(
-                    item, './/a[contains(@class, "heading-serpresult") or contains(@class, "l1")][@href][1]'
-                )
-            if not link_nodes:
-                link_nodes = eval_xpath_list(item, './/a[@href][1]')
-            if not link_nodes:
-                continue
+            all_links = eval_xpath_list(item, './/a[@href]')
+            candidate_links = preferred_links + [lnk for lnk in all_links if lnk not in preferred_links]
 
-            url = link_nodes[0].attrib.get("href", "").strip()
-            if not url.startswith(("http://", "https://")) or url in seen_urls:
-                continue
+            url = ""
+            title = ""
+            for link in candidate_links:
+                href = link.attrib.get("href", "").strip()
+                if not href.startswith(("http://", "https://")):
+                    continue
+                if "search.brave.com/" in href or href in seen_urls:
+                    continue
+                title_nodes = eval_xpath_list(link, './/*[contains(@class, "title")] | .//h3')
+                cand_title = extract_text(title_nodes[0] if title_nodes else link).strip()
+                if cand_title:
+                    url = href
+                    title = cand_title
+                    break
 
-            title_nodes = eval_xpath_list(link_nodes[0], './/*[contains(@class, "title")] | .//h3')
-            title = extract_text(title_nodes[0] if title_nodes else link_nodes[0]).strip()
-            if not title:
+            if not url or not title:
                 continue
 
             content = ""

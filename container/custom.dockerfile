@@ -11,8 +11,13 @@ COPY --chown=searxng:searxng ./searx/search/processors/online.py ./searx/search/
 COPY --chown=searxng:searxng ./searx/result_types/_base.py ./searx/result_types/_base.py
 COPY --chown=searxng:searxng ./searx/plugins/tracker_url_remover.py ./searx/plugins/tracker_url_remover.py
 COPY --chown=searxng:searxng ./searx/data/tracker_patterns.py ./searx/data/tracker_patterns.py
+COPY --chown=searxng:searxng ./searx/engines/google_camoufox.py ./searx/engines/google_camoufox.py
+COPY --chown=searxng:searxng ./searx/engines/startpage_camoufox.py ./searx/engines/startpage_camoufox.py
+COPY --chown=searxng:searxng ./searx/engines/duckduckgo_camoufox.py ./searx/engines/duckduckgo_camoufox.py
+COPY --chown=searxng:searxng ./searx/engines/brave_camoufox.py ./searx/engines/brave_camoufox.py
 
 # Root files
+COPY --chown=searxng:searxng ./searx/camoufox.py ./searx/camoufox.py
 COPY --chown=searxng:searxng ./searx/preferences.py ./searx/preferences.py
 COPY --chown=searxng:searxng ./searx/webadapter.py ./searx/webadapter.py
 COPY --chown=searxng:searxng ./searx/webapp.py ./searx/webapp.py

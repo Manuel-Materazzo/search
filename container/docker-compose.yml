@@ -11,9 +11,28 @@ services:
     ports:
       - ${SEARXNG_HOST:+${SEARXNG_HOST}:}${SEARXNG_PORT:-8080}:${SEARXNG_PORT:-8080}
     env_file: ./.env
+    environment:
+      - SEARXNG_CAMOUFOX_URL=${SEARXNG_CAMOUFOX_URL:-http://camoufox:8191}
     volumes:
       - ./core-config/:/etc/searxng/:Z
       - core-data:/var/cache/searxng/
+    depends_on:
+      - camoufox
+
+  camoufox:
+    container_name: searxng-camoufox
+    build:
+      context: ..
+      dockerfile: container/camoufox.dockerfile
+    restart: always
+    shm_size: "1gb"
+    environment:
+      - CAMOUFOX_HEADLESS=${CAMOUFOX_HEADLESS:-virtual}
+      - CAMOUFOX_PROXY=${CAMOUFOX_PROXY:-}
+      - CAMOUFOX_API_KEY=${SEARXNG_CAMOUFOX_API_KEY:-}
+      - CAMOUFOX_CAPTCHA_TTL=${CAMOUFOX_CAPTCHA_TTL:-300}
+    volumes:
+      - camoufox-data:/data/
 
   valkey:
     container_name: searxng-valkey
@@ -25,4 +44,5 @@ services:
 
 volumes:
   core-data:
+  camoufox-data:
   valkey-data:

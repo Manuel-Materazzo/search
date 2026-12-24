@@ -245,6 +245,18 @@ class TestCamoufoxClientAndEngines(unittest.TestCase):
         self.assertIn("reliable software", results[0]["content"])
         self.assertIn({"suggestion": "rust book"}, results)
 
+    def test_startpage_camoufox_ignores_inline_styles(self):
+        # Before hydration Startpage still has emotion <style> elements inside the result nodes
+        html = """
+        <html><body><div class="w-gl"><div class="result">
+          <a class="result-title" href="https://kernel.org"><style>.css-1{color:red;}</style><h2>Linux Kernel</h2></a>
+          <p class="description"><style>.css-2{margin:0;}</style>Kernel source tree.</p>
+        </div></div></body></html>
+        """
+        results = startpage_camoufox.response(_MockResponse({"status": "ok", "html": html}))
+        self.assertEqual(results[0]["title"], "Linux Kernel")
+        self.assertEqual(results[0]["content"], "Kernel source tree.")
+
     def test_captcha_registration_and_exception(self):
         resp = _MockResponse(
             {

@@ -6,6 +6,7 @@ from __future__ import annotations
 import typing as t
 from urllib.parse import urlencode
 
+from lxml import etree
 from lxml import html as lxml_html
 
 from searx.camoufox import build_fetch_request, parse_sidecar_response
@@ -73,6 +74,8 @@ def response(resp: t.Any) -> list[dict[str, t.Any]]:
         return []
 
     dom = lxml_html.fromstring(raw_html)
+    # Until hydration, inline <style> elements sit inside the result nodes and would leak into the text
+    etree.strip_elements(dom, "style", "script", with_tail=False)
     results: list[dict[str, t.Any]] = []
     seen_urls: set[str] = set()
 

@@ -245,6 +245,14 @@ class TestCamoufoxClientAndEngines(unittest.TestCase):
         self.assertIn("reliable software", results[0]["content"])
         self.assertIn({"suggestion": "rust book"}, results)
 
+    @mock.patch("searx.camoufox.get_sidecar_url", return_value="http://camoufox:8191")
+    def test_engines_do_not_request_a_fixed_settle_delay(self, _mock_url):
+        for engine in (google_camoufox, startpage_camoufox, duckduckgo_camoufox, brave_camoufox):
+            params = self._base_params()
+            engine.request("searxng", params)
+            self.assertEqual(params["json"]["settle_ms"], 0, engine.__name__)
+            self.assertTrue(params["json"]["wait_selector"], engine.__name__)
+
     def test_startpage_camoufox_ignores_inline_styles(self):
         # Before hydration Startpage still has emotion <style> elements inside the result nodes
         html = """

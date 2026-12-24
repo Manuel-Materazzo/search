@@ -62,8 +62,7 @@ def request(query: str, params: dict[str, t.Any]) -> None:
         params,
         provider="startpage",
         target_url=target_url,
-        wait_selector=".w-gl .result, .result-title, .w-gl__result",
-        settle_ms=500,
+        wait_selector=".w-gl .result, .result-title, .w-gl__result, .noresults",
         accept_language=accept_lang,
     )
 

@@ -64,7 +64,6 @@ def request(query: str, params: dict[str, t.Any]) -> None:
         provider="brave",
         target_url=target_url,
         wait_selector='div[data-type="web"], .snippet',
-        settle_ms=600,
         accept_language=accept_lang,
     )
 

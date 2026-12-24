@@ -91,7 +91,7 @@ def build_fetch_request(
     provider: str,
     target_url: str,
     wait_selector: str | None = None,
-    settle_ms: int = 400,
+    settle_ms: int = 0,
     accept_language: str | None = None,
 ) -> None:
     """Populate SearXNG ``OnlineParams`` to call the Camoufox sidecar ``/fetch`` endpoint."""

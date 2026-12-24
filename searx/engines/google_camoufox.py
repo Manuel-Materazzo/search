@@ -97,8 +97,7 @@ def request(query: str, params: dict[str, t.Any]) -> None:
         params,
         provider="google",
         target_url=target_url,
-        wait_selector="#search, #rso",
-        settle_ms=400,
+        wait_selector='#search, #rso, #captcha-form, form[action*="consent.google.com/save"]',
         accept_language=accept_lang,
     )
 

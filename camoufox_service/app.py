@@ -44,6 +44,15 @@ VIEWPORT_WIDTH = int(os.environ.get("CAMOUFOX_VIEWPORT_WIDTH", "1280"))
 VIEWPORT_HEIGHT = int(os.environ.get("CAMOUFOX_VIEWPORT_HEIGHT", "800"))
 
 
+# Statuses that ``is_captcha_page`` always reports as a challenge, whatever the page content.
+BLOCKED_STATUS_CODES = (403, 429, 503)
+
+# True once the document is fully parsed and any element matches. Evaluated on every animation frame, since
+# ``page.wait_for_selector`` backs off to 500ms between retries. The readyState check guards against reading a
+# partially streamed result list when the page navigates again after the initial load.
+WAIT_FOR_SELECTOR_JS = "sel => document.readyState !== 'loading' && document.querySelector(sel) !== null"
+
+
 def _parse_headless(value: str) -> bool | Literal["virtual"]:
     if value == "virtual":
         return "virtual"
@@ -62,7 +71,7 @@ class FetchRequest(BaseModel):
     url: str = Field(..., min_length=1)
     wait_selector: str | None = None
     timeout_ms: int = Field(default=15000, ge=1000, le=60000)
-    settle_ms: int = Field(default=400, ge=0, le=5000)
+    settle_ms: int = Field(default=0, ge=0, le=5000)
     accept_language: str | None = None
 
 
@@ -346,9 +355,15 @@ class BrowserManager:
             resp = await page.goto(req.url, wait_until="domcontentloaded", timeout=req.timeout_ms)
             status_code = resp.status if resp is not None else 200
 
-            if req.wait_selector:
+            # A blocked page never yields results: go straight to the CAPTCHA hand-off
+            if req.wait_selector and status_code not in BLOCKED_STATUS_CODES:
                 with contextlib.suppress(Exception):
-                    await page.wait_for_selector(req.wait_selector, timeout=min(req.timeout_ms, 8000))
+                    await page.wait_for_function(
+                        WAIT_FOR_SELECTOR_JS,
+                        arg=req.wait_selector,
+                        polling="raf",
+                        timeout=min(req.timeout_ms, 8000),
+                    )
 
             if req.settle_ms > 0:
                 await asyncio.sleep(req.settle_ms / 1000.0)

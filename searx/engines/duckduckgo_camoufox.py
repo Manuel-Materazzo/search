@@ -66,8 +66,8 @@ def request(query: str, params: dict[str, t.Any]) -> None:
         params,
         provider="duckduckgo",
         target_url=target_url,
-        wait_selector='article[data-testid="result"], .react-results--main',
-        settle_ms=600,
+        # don't wait for the list container: it can be mounted before the results are
+        wait_selector='article[data-testid="result"], [class*="anomaly-modal"]',
         accept_language=accept_lang,
     )
 
